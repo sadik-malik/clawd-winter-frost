@@ -1,0 +1,6 @@
+{
+  "name": "clawd-winter-frost",
+  "description": "A drift of snow on the message box that grows as the context fills",
+  "owner": { "name": "sadik-malik" },
+  "plugins": [{ "name": "clawd-winter-frost", "source": "./" }]
+}
