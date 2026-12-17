@@ -28,8 +28,8 @@ const PER_COLUMN = 3
 const PIXELS_PER_COLUMN = 9.6
 
 // The drift's depth, in rows: thin with an empty context, deeper as it fills.
-const DEPTH_MIN = 0.16
-const DEPTH_GROWTH = 0.44
+const DEPTH_MIN = 0.24
+const DEPTH_GROWTH = 0.56
 
 // Columns kept clear at each end of the box, beside its rounded corners.
 const INSET = 2.5
