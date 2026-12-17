@@ -1,10 +1,16 @@
-import type { Beneath, ClientModule } from 'claude-code'
+import type { Beneath, ClientModule, ClientSurface, RenderChildren } from 'claude-code'
 
-// What the hooks module hands the snow: how many rows it falls through, how
-// far the region reaches past the box's right edge, the corner left clear for
-// the context label, and how full the context window is, 0 to 1, which the
-// drift on the box grows with.
+// What the hooks module hands the snow: which part this instance draws, how
+// many rows it falls through, how far the region reaches past the box's right
+// edge, the corner left clear for the context label, and how full the context
+// window is, 0 to 1, which the drift on the box grows with.
+//
+// The drift and the flakes are two instances of this module. The drift has no
+// timer: it is drawn when the context, the box or the window changes, and the
+// same drawing is handed back while none of them has. The flakes are the one
+// part that animates, a few dozen characters.
 export type SnowProps = {
+  part: 'drift' | 'flakes'
   rows: number
   overhang: number
   clear: { columns: number; top: number; bottom: number }
@@ -13,9 +19,7 @@ export type SnowProps = {
 
 type Flake = { x: number; y: number; speed: number; sway: number; phase: number; glyph: string; alpha: number }
 
-// `drift` holds the snow's depth on the box, in rows, at every sample along
-// it; `sampled` is the width it was sampled for.
-type State = { flakes: Flake[]; drift: number[]; sampled: number; time: number }
+type State = { flakes: Flake[]; time: number }
 
 const TICK = 70
 
@@ -26,11 +30,6 @@ const PIXELS_PER_COLUMN = 9.6
 // The drift's depth, in rows: thin with an empty context, deeper as it fills.
 const DEPTH_MIN = 0.16
 const DEPTH_GROWTH = 0.44
-
-// How far a landed flake can raise the drift above its resting depth, and how
-// fast the drift settles back toward that depth, per second.
-const PILE_MAX = 0.12
-const SETTLE = 0.6
 
 // Columns kept clear at each end of the box, beside its rounded corners.
 const INSET = 2.5
@@ -56,6 +55,9 @@ const QUANTUM = 0.015
 // How far the drift reaches down past the box's edge, so no gap shows there.
 const OVERLAP = 0.06
 
+// How far into the drift a flake sinks, in rows, as it fades out on landing.
+const SINK = 0.25
+
 function clamp(value: number): number {
   return Math.max(0, Math.min(1, value))
 }
@@ -72,8 +74,8 @@ function fallingFlake(rows: number, y?: number): Flake {
   }
 }
 
-// The drift's resting depth at a sample: gently uneven, deeper as the context
-// fills, and thinning to nothing at the ends.
+// The drift's depth at a sample: gently uneven, deeper as the context fills,
+// and thinning to nothing at the ends.
 function restingDepth(index: number, count: number, fullness: number): number {
   const base = DEPTH_MIN + DEPTH_GROWTH * Math.pow(clamp(fullness), 1.8)
   const px = (index / PER_COLUMN) * PIXELS_PER_COLUMN
@@ -82,6 +84,10 @@ function restingDepth(index: number, count: number, fullness: number): number {
   const inward = clamp(fromEnd / TAPER)
 
   return base * unevenness * Math.sqrt(1 - (1 - inward) * (1 - inward))
+}
+
+function sampleCount(width: number): number {
+  return Math.max(2, Math.round(width * PER_COLUMN))
 }
 
 // The message box, found as the cut the region's lowest row makes: the region
@@ -113,142 +119,22 @@ function span(beneath: readonly Beneath[], columns: number, rows: number, overha
   return { left: box.left + INSET, width: Math.max(0, box.width - INSET * 2) }
 }
 
-// One moment on: flakes fall and sway, land on the drift and raise it a
-// little where they land, and the drift settles toward its resting depth.
-function step(state: State, props: SnowProps, width: number): State {
-  const seconds = TICK / 1000
-  const count = Math.max(2, Math.round(width * PER_COLUMN))
-  const drift = state.sampled === count ? state.drift.slice() : Array.from({ length: count }, (_, i) => restingDepth(i, count, props.fullness))
-
-  for (let i = 0; i < count; i++) {
-    const rest = restingDepth(i, count, props.fullness)
-    const depth = drift[i] ?? rest
-
-    drift[i] = depth + (rest - depth) * Math.min(1, seconds * SETTLE)
-  }
-
-  const visible = Math.round(20 + 24 * Math.pow(clamp(props.fullness), 1.5))
-  const flakes = state.flakes.map((flake, n) => {
-    if (n >= visible) {
-      return flake
-    }
-
-    const y = flake.y + flake.speed
-    const sample = Math.round(flake.x * (count - 1))
-    const surface = props.rows - (drift[sample] ?? 0)
-
-    if (y < surface) {
-      return { ...flake, y }
-    }
-
-    // Landed: heap the snow up around where it fell, then start a new flake.
-    for (let d = -5; d <= 5; d++) {
-      const at = sample + d
-
-      if (at >= 0 && at < count) {
-        const rest = restingDepth(at, count, props.fullness)
-        const heaped = (drift[at] ?? rest) + 0.03 * Math.exp((-d * d) / 8)
-
-        drift[at] = Math.min(rest + PILE_MAX, heaped)
-      }
-    }
-
-    return fallingFlake(props.rows, -0.4 - Math.random())
-  })
-
-  return { ...state, flakes, drift, sampled: count, time: state.time + seconds }
-}
-
-// The props of the latest draw, for the timer, which outlives the draw that
-// started it.
-let latest: SnowProps | undefined
-
-const Snow: ClientModule<SnowProps, State> = (props, surface) => {
-  const { Box, Text } = surface.elements
-
-  latest = props
-  const rows = props.rows
-  const { left, width } = span(surface.beneath, surface.columns, rows, props.overhang)
-
-  if (surface.state === undefined) {
-    const flakes: Flake[] = []
-
-    for (let i = 0; i < 44; i++) {
-      flakes.push(fallingFlake(rows))
-    }
-
-    surface.setState({ flakes, drift: [], sampled: 0, time: 0 })
-    surface.every(TICK, () => {
-      const state = surface.state
-
-      if (state === undefined || !surface.isWindowFocused || surface.isMotionReduced) {
-        return
-      }
-
-      const current = latest ?? props
-      const now = span(surface.beneath, surface.columns, rows, current.overhang)
-
-      surface.setState(step(state, current, now.width))
-    })
-
-    return <Box />
-  }
-
-  const state = surface.state
-  const count = Math.max(2, Math.round(width * PER_COLUMN))
-  const drift = state.sampled === count ? state.drift : Array.from({ length: count }, (_, i) => restingDepth(i, count, props.fullness))
+// The drift's boxes: for each color band, the runs of samples whose snow
+// reaches into it, cut to the band, merged where neighbors match; then the
+// faint line along its top.
+function driftBoxes(Box: ClientSurface<State>['elements']['Box'], left: number, width: number, rows: number, fullness: number): RenderChildren[] {
+  const count = sampleCount(width)
   const sampleWidth = width / count
-  const right = left + width
-
-  // The flakes, faded in as they enter at the top.
-  const flakes = []
-  const visible = Math.round(20 + 24 * Math.pow(clamp(props.fullness), 1.5))
-
-  for (let i = 0; i < Math.min(visible, state.flakes.length); i++) {
-    const flake = state.flakes[i]
-
-    if (flake === undefined || flake.y < 0) {
-      continue
-    }
-
-    const x = left + flake.x * (width - 1) + Math.sin(state.time * flake.sway + flake.phase) * 0.5
-
-    if (x < left || x > right - 1) {
-      continue
-    }
-
-    const isInCorner = x > right - props.clear.columns && flake.y > props.clear.top && flake.y < props.clear.bottom
-
-    if (isInCorner) {
-      continue
-    }
-
-    const alpha = Math.round(255 * clamp(flake.alpha * clamp(flake.y / 1.1)))
-
-    flakes.push(
-      <Box key={`f${i}`} position="absolute" left={x} top={flake.y - 0.5} width={1} height={1}>
-        <Text color={`#6ea2da${alpha.toString(16).padStart(2, '0')}`}>{flake.glyph}</Text>
-      </Box>,
-    )
-  }
-
-  // The drift: for each color band, the runs of samples whose snow reaches
-  // into it, cut to the band, merged where neighbors match.
-  const snow = []
+  const depths = Array.from({ length: count }, (_, i) => restingDepth(i, count, fullness))
+  const snow: RenderChildren[] = []
   let below = -OVERLAP
 
-  for (let b = 0; b < BANDS.length; b++) {
-    const band = BANDS[b]
-
-    if (band === undefined) {
-      continue
-    }
-
+  for (const [b, band] of BANDS.entries()) {
     let start = 0
     let current = -1
 
     for (let i = 0; i <= count; i++) {
-      const depth = i < count ? (drift[i] ?? 0) : -1
+      const depth = i < count ? (depths[i] ?? 0) : -1
       const reach = depth > below ? Math.round(Math.min(depth, band.top) / QUANTUM) * QUANTUM : -1
 
       if (reach === current) {
@@ -276,12 +162,11 @@ const Snow: ClientModule<SnowProps, State> = (props, surface) => {
     below = band.top
   }
 
-  // The faint line along the drift's top.
   let start = 0
   let current = -1
 
   for (let i = 0; i <= count; i++) {
-    const depth = i < count ? (drift[i] ?? 0) : -1
+    const depth = i < count ? (depths[i] ?? 0) : -1
     const top = depth > 0.02 ? Math.round(depth / QUANTUM) * QUANTUM : -1
 
     if (top === current) {
@@ -298,12 +183,132 @@ const Snow: ClientModule<SnowProps, State> = (props, surface) => {
     current = top
   }
 
+  return snow
+}
+
+// The last drift drawn and what it was drawn for: while those stay the same,
+// as they do through every scroll and streamed line, the same drawing is
+// handed back without working it out again.
+let drawn: { at: string; tree: ReturnType<ClientModule<SnowProps, State>> } | undefined
+
+const Drift: ClientModule<SnowProps, State> = (props, surface) => {
+  const { Box } = surface.elements
+  const { left, width } = span(surface.beneath, surface.columns, props.rows, props.overhang)
+  const at = [left, width, surface.columns, surface.rows, props.rows, props.fullness.toFixed(3)].join(' ')
+
+  if (drawn?.at !== at) {
+    drawn = {
+      at,
+      tree: (
+        <Box width={surface.columns} height={surface.rows}>
+          {driftBoxes(Box, left, width, props.rows, props.fullness)}
+        </Box>
+      ),
+    }
+  }
+
+  return drawn.tree
+}
+
+// One moment on: flakes fall and sway, and one that has sunk into the drift
+// is replaced by a new one above.
+function step(state: State, props: SnowProps, width: number): State {
+  const seconds = TICK / 1000
+  const count = sampleCount(width)
+  const visible = Math.round(20 + 24 * Math.pow(clamp(props.fullness), 1.5))
+  const flakes = state.flakes.map((flake, n) => {
+    if (n >= visible) {
+      return flake
+    }
+
+    const y = flake.y + flake.speed
+    const sample = Math.round(flake.x * (count - 1))
+    const floor = props.rows - restingDepth(sample, count, props.fullness) + SINK
+
+    return y < floor ? { ...flake, y } : fallingFlake(props.rows, -0.4 - Math.random())
+  })
+
+  return { flakes, time: state.time + seconds }
+}
+
+// The props of the flakes' latest draw, for their timer, which outlives the
+// draw that started it.
+let latest: SnowProps | undefined
+
+const Flakes: ClientModule<SnowProps, State> = (props, surface) => {
+  const { Box, Text } = surface.elements
+
+  latest = props
+  const rows = props.rows
+  const { left, width } = span(surface.beneath, surface.columns, rows, props.overhang)
+
+  if (surface.state === undefined) {
+    const flakes: Flake[] = []
+
+    for (let i = 0; i < 44; i++) {
+      flakes.push(fallingFlake(rows))
+    }
+
+    surface.setState({ flakes, time: 0 })
+    surface.every(TICK, () => {
+      const state = surface.state
+
+      if (state === undefined || !surface.isWindowFocused || surface.isMotionReduced) {
+        return
+      }
+
+      const current = latest ?? props
+      const now = span(surface.beneath, surface.columns, rows, current.overhang)
+
+      surface.setState(step(state, current, now.width))
+    })
+
+    return <Box />
+  }
+
+  const state = surface.state
+  const count = sampleCount(width)
+  const right = left + width
+  const visible = Math.round(20 + 24 * Math.pow(clamp(props.fullness), 1.5))
+  const flakes = []
+
+  for (const [i, flake] of state.flakes.slice(0, visible).entries()) {
+    if (flake.y < 0) {
+      continue
+    }
+
+    const x = left + flake.x * (width - 1) + Math.sin(state.time * flake.sway + flake.phase) * 0.5
+
+    if (x < left || x > right - 1) {
+      continue
+    }
+
+    const isInCorner = x > right - props.clear.columns && flake.y > props.clear.top && flake.y < props.clear.bottom
+
+    if (isInCorner) {
+      continue
+    }
+
+    // Faded in as it enters at the top, and out as it sinks into the drift.
+    const surfaceY = rows - restingDepth(Math.round(flake.x * (count - 1)), count, props.fullness)
+    const fadeIn = clamp(flake.y / 1.1)
+    const fadeOut = clamp((surfaceY + SINK - flake.y) / SINK)
+    const alpha = Math.round(255 * clamp(flake.alpha * fadeIn * fadeOut))
+
+    flakes.push(
+      <Box key={`f${i}`} position="absolute" left={x} top={flake.y - 0.5} width={1} height={1}>
+        <Text color={`#6ea2da${alpha.toString(16).padStart(2, '0')}`}>{flake.glyph}</Text>
+      </Box>,
+    )
+  }
+
   return (
     <Box width={surface.columns} height={surface.rows}>
       {flakes}
-      {snow}
     </Box>
   )
 }
+
+const Snow: ClientModule<SnowProps, State> = (props, surface) => (props.part === 'drift' ? Drift(props, surface) : Flakes(props, surface))
 
 export default Snow

@@ -1,6 +1,6 @@
 {
   "name": "clawd-winter-frost",
-  "version": "0.6.0",
+  "version": "0.7.0",
   "description": "A drift of snow on the message box that grows as the context fills, with flakes falling onto it",
   "author": { "name": "sadik-malik" },
   "types": "./types/index.d.ts"

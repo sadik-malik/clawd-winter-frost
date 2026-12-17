@@ -79,12 +79,23 @@ export const register: Register = on => {
     }
 
     const { Box, Client } = $.ui.resolve(e)
-    const props: SnowProps = { rows: ROWS, overhang: OVERHANG, clear: CLEAR, fullness: await read($, fullness) }
+    const shared = { rows: ROWS, overhang: OVERHANG, clear: CLEAR, fullness: await read($, fullness) }
+    const drift: SnowProps = { ...shared, part: 'drift' }
+    const flakes: SnowProps = { ...shared, part: 'flakes' }
+    const width = e.props.floatColumns + OVERHANG
+    const height = ROWS + 1
 
+    // Two layers of one size: the flakes, which animate, under the drift,
+    // which is drawn only when the context or the box changes.
     return (
       <Box width={0}>
-        <Box position="absolute" anchor="above" right={-OVERHANG} bottom={-1} width={e.props.floatColumns + OVERHANG} height={ROWS + 1}>
-          <Client key="snow" module="./snow.tsx" props={props} width="100%" height="100%" />
+        <Box position="absolute" anchor="above" right={-OVERHANG} bottom={-1} width={width} height={height}>
+          <Box position="absolute" left={0} top={0} width={width} height={height}>
+            <Client key="flakes" module="./snow.tsx" props={flakes} width="100%" height="100%" />
+          </Box>
+          <Box position="absolute" left={0} top={0} width={width} height={height}>
+            <Client key="drift" module="./snow.tsx" props={drift} width="100%" height="100%" />
+          </Box>
         </Box>
       </Box>
     )
