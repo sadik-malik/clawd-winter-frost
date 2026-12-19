@@ -13,7 +13,7 @@ export type SnowProps = {
   part: 'drift' | 'flakes'
   rows: number
   overhang: number
-  clear: { columns: number; top: number; bottom: number }
+  clear: { columns: number; leftColumns: number; top: number; bottom: number }
   fullness: number
 }
 
@@ -283,7 +283,8 @@ const Flakes: ClientModule<SnowProps, State> = (props, surface) => {
       continue
     }
 
-    const isInCorner = x > right - props.clear.columns && flake.y > props.clear.top && flake.y < props.clear.bottom
+    const isInLabelRow = flake.y > props.clear.top && flake.y < props.clear.bottom
+    const isInCorner = isInLabelRow && (x > right - props.clear.columns || x < left - INSET + props.clear.leftColumns)
 
     if (isInCorner) {
       continue

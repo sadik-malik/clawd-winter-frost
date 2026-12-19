@@ -10,9 +10,11 @@ const ROWS = 4
 // the box's own edges can be found under it.
 const OVERHANG = 3
 
-// The context label's corner (from clawd-context-percent), which the flakes
-// fall around: columns in from the box's right edge, rows from the top.
-const CLEAR = { columns: 14, top: ROWS - 2, bottom: ROWS - 0.4 }
+// The labels' corners, which the flakes fall around: the context label (from
+// clawd-context-percent) `columns` in from the box's right edge, the usage
+// label (from clawd-usage-percent) `leftColumns` in from its left edge, both
+// between rows `top` and `bottom`.
+const CLEAR = { columns: 14, leftColumns: 28, top: ROWS - 2, bottom: ROWS - 0.4 }
 
 // How full the context window is, 0 to 1: the drift on the box grows with it.
 const fullness = atom({ plugin: 'clawd-winter-frost', key: 'fullness' } as const, 0)
