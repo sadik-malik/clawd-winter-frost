@@ -19,6 +19,18 @@ const CLEAR = { columns: 14, leftColumns: 28, top: ROWS - 2, bottom: ROWS - 0.4 
 // How full the context window is, 0 to 1: the drift on the box grows with it.
 const fullness = atom({ plugin: 'clawd-winter-frost', key: 'fullness' } as const, 0)
 
+// Which set of snow instances is drawn: a new number gives the snow new keys,
+// so the desktop starts it afresh.
+const generation = atom({ plugin: 'clawd-winter-frost', key: 'generation' } as const, 0)
+
+// The desktop stops a Client whose frame doesn't answer a redraw within two
+// seconds, which can happen while the app is busy. The snow is started again
+// after that, at most RESTARTS times within RESTART_WINDOW ms, so a snow that
+// keeps failing is left off rather than retried forever.
+const RESTARTS = 3
+const RESTART_WINDOW = 60_000
+let restarts: number[] = []
+
 // Measured as the context meter does: against the auto-compact window, from
 // a `summary` breakdown, which is estimated locally and sends no requests.
 async function refresh($: EngineInterface): Promise<void> {
@@ -72,6 +84,24 @@ export const register: Register = on => {
     return next(e)
   })
 
+  // A snow instance failed: start the snow again with new instances.
+  on('ui.fault', async ($, e, next) => {
+    if (e.module.endsWith('snow.tsx')) {
+      const now = await $.clock.now()
+
+      restarts = restarts.filter(at => now - at < RESTART_WINDOW)
+
+      if (restarts.length < RESTARTS) {
+        restarts.push(now)
+        await update($, generation, n => n + 1)
+      } else {
+        $.ui.log(`winter frost: the snow kept failing, so it stays off until the next session: ${e.reason}`)
+      }
+    }
+
+    return next(e)
+  })
+
   // Drawn from a zero-width cell beside the message box and floated on the
   // box's top edge, so it has no card of its own. It reaches one row down into
   // the box, where the desktop cuts it, which tells the snow where the box is.
@@ -84,6 +114,7 @@ export const register: Register = on => {
     const shared = { rows: ROWS, overhang: OVERHANG, clear: CLEAR, fullness: await read($, fullness) }
     const drift: SnowProps = { ...shared, part: 'drift' }
     const flakes: SnowProps = { ...shared, part: 'flakes' }
+    const round = await read($, generation)
     const width = e.props.floatColumns + OVERHANG
     const height = ROWS + 1
 
@@ -93,10 +124,10 @@ export const register: Register = on => {
       <Box width={0}>
         <Box position="absolute" anchor="above" right={-OVERHANG} bottom={-1} width={width} height={height}>
           <Box position="absolute" left={0} top={0} width={width} height={height}>
-            <Client key="flakes" module="./snow.tsx" props={flakes} width="100%" height="100%" />
+            <Client key={`flakes-${round}`} module="./snow.tsx" props={flakes} width="100%" height="100%" />
           </Box>
           <Box position="absolute" left={0} top={0} width={width} height={height}>
-            <Client key="drift" module="./snow.tsx" props={drift} width="100%" height="100%" />
+            <Client key={`drift-${round}`} module="./snow.tsx" props={drift} width="100%" height="100%" />
           </Box>
         </Box>
       </Box>

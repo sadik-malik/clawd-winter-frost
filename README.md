@@ -63,7 +63,7 @@ The look is set by a few constants near the top of `hooks/snow.tsx`:
 
 The mod draws from the small cell the desktop app offers beside the message box, as a floating layer anchored to the box's top edge, so it has no card of its own. That layer reaches one row down into the box, where the app cuts it off. That cut tells the snow exactly where the box's edges are, so the drift matches the box's width.
 
-The snow itself is a small module that runs in the app, drawn as two layers. The drift is built from small boxes of color and drawn only when the context or the message box changes. The flakes are the only part that animates: a few dozen characters, moved about 14 times a second, and paused while the window isn't focused. The hooks module measures how full the context is after each model response and whenever the session goes idle, and passes that to the animation.
+The snow itself is a small module that runs in the app, drawn as two layers. The drift is built from small boxes of color and drawn only when the context or the message box changes. The flakes are the only part that animates: a few dozen characters, moved about 14 times a second, and paused while the window isn't focused. If the app is too busy to redraw the snow within two seconds, the desktop stops it; the mod then starts it again, up to three times a minute. The hooks module measures how full the context is after each model response and whenever the session goes idle, and passes that to the animation.
 
 ## Files
 
